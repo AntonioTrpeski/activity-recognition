@@ -1,0 +1,41 @@
+problem: arm_leg
+
+classes:
+  - name: arm
+    directory: ARM
+  - name: leg
+    directory: LEG
+
+data:
+  root: ..
+  sequence_length: 70
+  min_frames: 10
+  max_samples_per_class: null
+
+split:
+  strategy: subject
+  test_fraction: 0.2
+  val_fraction: 0.1
+  seed: 0
+
+features:
+  graph: bone
+  temporal_windows: [5, 10]
+  include_velocity: true
+  include_acceleration: true
+
+model:
+  kind: logreg
+  hidden: 64
+  dropout: 0.3
+  epochs: 30
+  batch_size: 64
+  lr: 0.001
+  patience: 5
+
+evaluation:
+  metric: macro_f1
+  n_bootstrap: 1000
+
+output:
+  dir: results/arm_leg
