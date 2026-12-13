@@ -8,8 +8,59 @@ import logging
 import sys
 from pathlib import Path
 
+import joblib
+import numpy as np
+import pandas as pd
+import torch
+
 from .config import Config
+from .data.manifest import build_manifest, load_manifest, save_manifest
+from .data.sequences import load_sequences
+from .evaluation.cross_validate import (
+    _metrics_dict,
+    cross_validate_classical,
+    evaluate_raw_cnn,
+)
+from .features.baseline_features import extract_baseline_features
+from .features.graph import bone_adjacency
+from .features.graph_features import extract_graph_features
 from .logging_utils import setup_logging
+from .models.classical import build_classifier
+from .models.raw_cnn import RawCNN, train_raw_cnn
+from .splits.subject import subject_split
+
+
+def _load_manifest(config: Config) -> pd.DataFrame:
+    path = Path(config.output.dir) / "manifest.csv"
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Manifest not found at {path}. Run 'manifest' first."
+        )
+    return load_manifest(path)
+
+
+def _load_or_build_sequences(config: Config, manifest: pd.DataFrame) -> np.ndarray:
+    cache = Path(config.output.dir) / "sequences.npz"
+    return load_sequences(manifest, config, cache_path=cache)
+
+
+def _load_or_build_features(
+    config: Config, manifest: pd.DataFrame, sequences: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    cache = Path(config.output.dir) / "features.npz"
+    if cache.exists():
+        with np.load(cache, allow_pickle=False) as bundle:
+            return bundle["graph"], bundle["baseline"]
+
+    adjacency = bone_adjacency()
+    graph = np.stack(
+        [extract_graph_features(s, adjacency, config.features) for s in sequences]
+    )
+    baseline = np.stack(
+        [extract_baseline_features(s, config.features) for s in sequences]
+    )
+    np.savez_compressed(cache, graph=graph, baseline=baseline)
+    return graph, baseline
 
 
 def cmd_info(args: argparse.Namespace) -> int:
@@ -19,8 +70,6 @@ def cmd_info(args: argparse.Namespace) -> int:
 
 
 def cmd_manifest(args: argparse.Namespace) -> int:
-    from .data.manifest import build_manifest, save_manifest
-
     config = Config.load(args.config)
     manifest = build_manifest(config)
     out = Path(args.out or Path(config.output.dir) / "manifest.csv")
@@ -31,31 +80,168 @@ def cmd_manifest(args: argparse.Namespace) -> int:
 
 
 def cmd_features(args: argparse.Namespace) -> int:
-    raise NotImplementedError(
-        "Feature extraction is the next step. The structure is in "
-        "src/skeleton_actions/features/."
-    )
+    config = Config.load(args.config)
+    manifest = _load_manifest(config)
+    sequences = _load_or_build_sequences(config, manifest)
+    graph, baseline = _load_or_build_features(config, manifest, sequences)
+    print(f"Graph features: {graph.shape}")
+    print(f"Baseline features: {baseline.shape}")
+    return 0
 
 
 def cmd_train(args: argparse.Namespace) -> int:
-    raise NotImplementedError(
-        "Training is the next step. The structure is in "
-        "src/skeleton_actions/models/."
+    config = Config.load(args.config)
+    manifest = _load_manifest(config)
+    sequences = _load_or_build_sequences(config, manifest)
+    labels = manifest["label"].to_numpy()
+    split = subject_split(
+        manifest,
+        config.split.test_fraction,
+        config.split.val_fraction,
+        config.split.seed,
     )
+    kind = args.model or config.model.kind
+    out = Path(config.output.dir)
+
+    if kind == "raw_cnn":
+        model = train_raw_cnn(
+            sequences[split.train],
+            labels[split.train],
+            sequences[split.val],
+            labels[split.val],
+            config,
+            seed=config.split.seed,
+        )
+        torch.save(model.state_dict(), out / "model_raw_cnn.pt")
+    else:
+        graph, _ = _load_or_build_features(config, manifest, sequences)
+        model = build_classifier(kind, config.split.seed)
+        model.fit(graph[split.train], labels[split.train])
+        joblib.dump(model, out / f"model_{kind}.joblib")
+
+    print(f"Saved model to {out}")
+    return 0
 
 
 def cmd_evaluate(args: argparse.Namespace) -> int:
-    raise NotImplementedError(
-        "Evaluation is the next step. The structure is in "
-        "src/skeleton_actions/evaluation/."
+    config = Config.load(args.config)
+    manifest = _load_manifest(config)
+    sequences = _load_or_build_sequences(config, manifest)
+    labels = manifest["label"].to_numpy()
+    split = subject_split(
+        manifest,
+        config.split.test_fraction,
+        config.split.val_fraction,
+        config.split.seed,
     )
+    kind = args.model or config.model.kind
+    out = Path(config.output.dir)
+
+    if kind == "raw_cnn":
+        model = RawCNN(
+            n_channels=3,
+            hidden=config.model.hidden,
+            dropout=config.model.dropout,
+        )
+        model.load_state_dict(
+            torch.load(out / "model_raw_cnn.pt", map_location="cpu")
+        )
+        result = evaluate_raw_cnn(
+            model,
+            sequences,
+            labels,
+            manifest,
+            split,
+            config.evaluation.n_bootstrap,
+            config.split.seed,
+        )
+    else:
+        graph, _ = _load_or_build_features(config, manifest, sequences)
+        model = joblib.load(out / f"model_{kind}.joblib")
+        y_pred = model.predict(graph[split.test])
+        result = _metrics_dict(
+            labels[split.test],
+            y_pred,
+            manifest,
+            split,
+            config.evaluation.n_bootstrap,
+            config.split.seed,
+        )
+
+    print(json.dumps(result, indent=2))
+    return 0
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
-    raise NotImplementedError(
-        "The full comparison is the next step. It will run the graph-feature "
-        "classifier and the raw-coordinate CNN on the same subject split."
+    config = Config.load(args.config)
+    manifest = _load_manifest(config)
+    sequences = _load_or_build_sequences(config, manifest)
+    labels = manifest["label"].to_numpy()
+    split = subject_split(
+        manifest,
+        config.split.test_fraction,
+        config.split.val_fraction,
+        config.split.seed,
     )
+    graph, baseline = _load_or_build_features(config, manifest, sequences)
+
+    rows = []
+    for kind in ["logreg", "svm", "rf"]:
+        for name, features in [("graph", graph), ("baseline", baseline)]:
+            result = cross_validate_classical(
+                features,
+                labels,
+                manifest,
+                split,
+                kind,
+                config.evaluation.n_bootstrap,
+                config.split.seed,
+            )
+            rows.append(
+                {
+                    "method": f"{name}_{kind}",
+                    "macro_f1": result["macro_f1"],
+                    "ci_low": result["macro_f1_ci"][0],
+                    "ci_high": result["macro_f1_ci"][1],
+                    "accuracy": result["accuracy"],
+                }
+            )
+
+    model = train_raw_cnn(
+        sequences[split.train],
+        labels[split.train],
+        sequences[split.val],
+        labels[split.val],
+        config,
+        seed=config.split.seed,
+    )
+    result = evaluate_raw_cnn(
+        model,
+        sequences,
+        labels,
+        manifest,
+        split,
+        config.evaluation.n_bootstrap,
+        config.split.seed,
+    )
+    rows.append(
+        {
+            "method": "raw_cnn",
+            "macro_f1": result["macro_f1"],
+            "ci_low": result["macro_f1_ci"][0],
+            "ci_high": result["macro_f1_ci"][1],
+            "accuracy": result["accuracy"],
+        }
+    )
+
+    results = pd.DataFrame(rows)
+    out = Path(config.output.dir)
+    results.to_csv(out / "comparison.csv", index=False)
+    (out / "comparison.json").write_text(
+        results.to_json(orient="records", indent=2), encoding="utf-8"
+    )
+    print(results.to_string(index=False))
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -89,6 +275,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_eval = sub.add_parser("evaluate", help="Evaluate a trained model")
     add_common(p_eval)
+    p_eval.add_argument("--model", default=None)
     p_eval.set_defaults(func=cmd_evaluate)
 
     p_compare = sub.add_parser("compare", help="Run the full comparison")

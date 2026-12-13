@@ -93,10 +93,11 @@ is the subject. The subject ID is used for the cross-subject split.
 
 ## Status
 
-This commit contains the repository structure, packaging, configs, and the
-small utilities (file-name parsing, bone adjacency, subject split, metrics).
-The feature extraction, models, and evaluation pipeline are stubs that will be
-implemented next.
+The pipeline is implemented and runs end-to-end. The first results are in
+[`docs/RESULTS.md`](docs/RESULTS.md): on Tennis vs Paper and Ball vs NoBall,
+the graph features do not improve over the non-graph features, and both beat
+the raw-coordinate CNN. The graph claim is not supported on these problems;
+the hand-crafted kinematic statistics are the driver, not the graph structure.
 
 ## Citation
 

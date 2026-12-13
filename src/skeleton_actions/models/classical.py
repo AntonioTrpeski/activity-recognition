@@ -37,8 +37,10 @@ def build_classifier(kind: str, seed: int = 0):
                 (
                     "clf",
                     LinearSVC(
+                        dual=True,
                         class_weight="balanced",
-                        max_iter=5000,
+                        max_iter=10000,
+                        tol=1e-3,
                         random_state=seed,
                     ),
                 ),
