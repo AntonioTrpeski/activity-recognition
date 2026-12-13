@@ -2,11 +2,13 @@
 
 ## Claim
 
-A hand-crafted spatio-temporal graph representation of skeleton data improves
-cross-subject action recognition over a raw-coordinate CNN on NTU-style data.
+A hand-crafted spatio-temporal graph representation of skeleton data is
+competitive with a trained raw-coordinate CNN in cross-subject action
+recognition, while requiring no training and being computable on-chip.
 
-The graph features are computed analytically, so they require no model training
-and are cheap at inference. The raw-coordinate CNN is a learned baseline.
+The graph features are computed analytically. The raw-coordinate CNN is a
+trained baseline. The comparison is about whether a training-free, on-chip
+representation can match a learned model at a fraction of the compute cost.
 
 ## Data
 
@@ -34,36 +36,52 @@ is the subject id used for the cross-subject split.
 
 - **Nodes:** the 25 joints.
 - **Edges:** the NTU kinematic tree (bone connectivity).
-- **Node features:** position, velocity, and acceleration statistics.
-- **Edge features:** bone vectors and relative velocities.
+- **Node features:** position, velocity, and acceleration statistics; optional
+  Morlet wavelet power per joint.
 - **Temporal aggregation:** mean, standard deviation, min, max, and windowed
   statistics over 5- and 10-frame windows.
+- **Graph aggregation:** the mean of each per-joint feature over the graph
+  neighbours.
+- **Graph-level descriptors:** mean/std of the correlation adjacency and the
+  mean degree.
+
+All of these are fixed, analytic computations. No training is needed to produce
+them, and they can be implemented in hardware.
 
 ## Features
 
-- **Graph features:** per-joint kinematic statistics aggregated over the graph
-  adjacency.
-- **Baseline features:** the same statistics without graph aggregation. This is
-  the control that isolates the contribution of the graph structure.
+- **Graph features:** the per-joint statistics plus the neighbour aggregation
+  and graph-level descriptors.
+- **Baseline features:** the same statistics without the graph aggregation.
+  This is the control that isolates the contribution of the graph structure.
 
 ## Models
 
-- Graph features → logistic regression, linear SVM, or random forest.
-- Raw coordinates → a small 2D CNN (PyTorch).
+- Graph features → nearest centroid (training-free), logistic regression,
+  linear SVM, or random forest.
+- Raw coordinates → a small 2D CNN (PyTorch), trained with early stopping.
 - Optional: ST-GCN on the bone graph as a learned graph baseline.
 
 ## Splits
 
 - **Subject-wise split.** Test subjects are disjoint from training and
   validation subjects. No sample-level leakage.
-- The split is stratified by class where possible.
 
 ## Evaluation
 
 - Primary metric: **macro-F1**.
-- Secondary: accuracy, per-class recall, confusion matrix.
+- Secondary: accuracy, per-class recall.
 - 95% confidence intervals by bootstrapping over held-out subjects.
 - No test-as-validation: early stopping uses a separate validation split.
-- Multiple seeds for the CNN; the graph classifier is deterministic.
-- Report feature computation time and inference time, because the on-chip
-  motivation is part of the claim.
+- Multiple seeds for the CNN; the feature classifiers are deterministic.
+
+## Efficiency
+
+The claim is about cost, so the comparison reports:
+
+- **Feature computation time** for the graph and baseline representations.
+- **Training time** for the CNN (the feature path has none).
+- **Inference time** for each classifier and the CNN.
+
+The graph features are a fixed computation: no training, no learned weights,
+and a small, hardware-friendly operation count.

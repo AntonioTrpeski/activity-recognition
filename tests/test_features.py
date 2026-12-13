@@ -47,8 +47,8 @@ def test_feature_shapes_and_finite():
 
     # 25 joints x (24 per-joint + 12 windowed) = 900
     assert baseline.shape[0] == 25 * 36
-    # graph adds neighbour aggregation (25 x 24) and 3 graph-level features
-    assert graph.shape[0] == 25 * 60 + 3
+    # graph = baseline + neighbour aggregation of the baseline + 3 graph-level
+    assert graph.shape[0] == 25 * 72 + 3
     assert graph.shape[0] > baseline.shape[0]
     assert np.all(np.isfinite(baseline))
     assert np.all(np.isfinite(graph))

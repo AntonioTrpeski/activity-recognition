@@ -1,5 +1,9 @@
 # Limitations
 
+- The claim is about **cost**, not accuracy. The graph features are competitive
+  with the trained CNN, not better. The graph structure itself does not improve
+  accuracy over the non-graph features; the hand-crafted statistics are the
+  driver.
 - The class groupings are shorthand. For example, "NoBall" is a set of
   unrelated arm actions, and "Arm" includes many non-arm actions. The claim is
   about the representation, not the semantic labels.

@@ -47,6 +47,9 @@ class FeatureConfig:
     temporal_windows: list[int] = field(default_factory=lambda: [5, 10])
     include_velocity: bool = True
     include_acceleration: bool = True
+    wavelet: bool = False
+    wavelet_scales: int = 10
+    wavelet_bands: int = 3
 
 
 @dataclass

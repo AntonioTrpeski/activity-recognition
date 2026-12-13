@@ -10,6 +10,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..config import FeatureConfig
+from .wavelet import wavelet_power_features
 
 _STAT_NAMES = (
     ["pos_mean", "pos_std", "pos_min", "pos_max"]
@@ -60,6 +61,14 @@ def windowed_stats(sequence: np.ndarray, window: int) -> np.ndarray:
     )
 
 
+def _wavelet_block(sequence: np.ndarray, config: FeatureConfig) -> np.ndarray:
+    if not config.wavelet:
+        return np.zeros((sequence.shape[1], 0), dtype=np.float32)
+    return wavelet_power_features(
+        sequence, config.wavelet_scales, config.wavelet_bands
+    )
+
+
 def extract_baseline_features(
     sequence: np.ndarray, config: FeatureConfig
 ) -> np.ndarray:
@@ -68,7 +77,8 @@ def extract_baseline_features(
     windowed = np.concatenate(
         [windowed_stats(sequence, w) for w in config.temporal_windows], axis=1
     )
-    return np.concatenate([per_joint, windowed], axis=1).ravel()
+    wavelet = _wavelet_block(sequence, config)
+    return np.concatenate([per_joint, windowed, wavelet], axis=1).ravel()
 
 
 def baseline_feature_names(n_joints: int, config: FeatureConfig) -> list[str]:
@@ -82,4 +92,8 @@ def baseline_feature_names(n_joints: int, config: FeatureConfig) -> list[str]:
             for stat in ("win_mean", "win_std"):
                 for coord in _COORD_NAMES:
                     names.append(f"j{joint}_w{window}_{stat}_{coord}")
+    if config.wavelet:
+        for joint in range(n_joints):
+            for band in range(config.wavelet_bands):
+                names.append(f"j{joint}_wavelet_band{band}")
     return names

@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
+import hashlib
 import json
 import logging
 import sys
+import time
 from pathlib import Path
 
 import joblib
@@ -26,7 +29,7 @@ from .features.graph import bone_adjacency
 from .features.graph_features import extract_graph_features
 from .logging_utils import setup_logging
 from .models.classical import build_classifier
-from .models.raw_cnn import RawCNN, train_raw_cnn
+from .models.raw_cnn import RawCNN, predict_raw_cnn, train_raw_cnn
 from .splits.subject import subject_split
 
 
@@ -44,10 +47,18 @@ def _load_or_build_sequences(config: Config, manifest: pd.DataFrame) -> np.ndarr
     return load_sequences(manifest, config, cache_path=cache)
 
 
+def _features_cache_path(config: Config) -> Path:
+    key = json.dumps(dataclasses.asdict(config.features), sort_keys=True) + str(
+        config.data.sequence_length
+    )
+    digest = hashlib.sha1(key.encode()).hexdigest()[:8]
+    return Path(config.output.dir) / f"features_{digest}.npz"
+
+
 def _load_or_build_features(
     config: Config, manifest: pd.DataFrame, sequences: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    cache = Path(config.output.dir) / "features.npz"
+    cache = _features_cache_path(config)
     if cache.exists():
         with np.load(cache, allow_pickle=False) as bundle:
             return bundle["graph"], bundle["baseline"]
@@ -185,15 +196,38 @@ def cmd_compare(args: argparse.Namespace) -> int:
     )
     graph, baseline = _load_or_build_features(config, manifest, sequences)
 
+    # Feature computation time on the test subjects (the on-chip cost).
+    adjacency = bone_adjacency()
+    t0 = time.perf_counter()
+    test_graph = np.stack(
+        [
+            extract_graph_features(s, adjacency, config.features)
+            for s in sequences[split.test]
+        ]
+    )
+    graph_feature_time = time.perf_counter() - t0
+    t0 = time.perf_counter()
+    test_baseline = np.stack(
+        [extract_baseline_features(s, config.features) for s in sequences[split.test]]
+    )
+    baseline_feature_time = time.perf_counter() - t0
+
     rows = []
-    for kind in ["logreg", "svm", "rf"]:
-        for name, features in [("graph", graph), ("baseline", baseline)]:
-            result = cross_validate_classical(
-                features,
-                labels,
+    for kind in ["centroid", "logreg", "svm", "rf"]:
+        for name, features, feature_time in [
+            ("graph", graph, graph_feature_time),
+            ("baseline", baseline, baseline_feature_time),
+        ]:
+            model = build_classifier(kind, config.split.seed)
+            model.fit(features[split.train], labels[split.train])
+            t0 = time.perf_counter()
+            y_pred = model.predict(features[split.test])
+            inference_time = time.perf_counter() - t0
+            result = _metrics_dict(
+                labels[split.test],
+                y_pred,
                 manifest,
                 split,
-                kind,
                 config.evaluation.n_bootstrap,
                 config.split.seed,
             )
@@ -204,9 +238,13 @@ def cmd_compare(args: argparse.Namespace) -> int:
                     "ci_low": result["macro_f1_ci"][0],
                     "ci_high": result["macro_f1_ci"][1],
                     "accuracy": result["accuracy"],
+                    "feature_time_s": feature_time,
+                    "train_time_s": float("nan"),
+                    "inference_time_s": inference_time,
                 }
             )
 
+    t0 = time.perf_counter()
     model = train_raw_cnn(
         sequences[split.train],
         labels[split.train],
@@ -215,10 +253,14 @@ def cmd_compare(args: argparse.Namespace) -> int:
         config,
         seed=config.split.seed,
     )
-    result = evaluate_raw_cnn(
-        model,
-        sequences,
-        labels,
+    cnn_train_time = time.perf_counter() - t0
+    t0 = time.perf_counter()
+    scores = predict_raw_cnn(model, sequences[split.test])
+    cnn_inference_time = time.perf_counter() - t0
+    y_pred = (scores >= 0.5).astype(int)
+    result = _metrics_dict(
+        labels[split.test],
+        y_pred,
         manifest,
         split,
         config.evaluation.n_bootstrap,
@@ -231,6 +273,9 @@ def cmd_compare(args: argparse.Namespace) -> int:
             "ci_low": result["macro_f1_ci"][0],
             "ci_high": result["macro_f1_ci"][1],
             "accuracy": result["accuracy"],
+            "feature_time_s": float("nan"),
+            "train_time_s": cnn_train_time,
+            "inference_time_s": cnn_inference_time,
         }
     )
 
