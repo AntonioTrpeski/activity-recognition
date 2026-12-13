@@ -23,6 +23,9 @@ features:
   temporal_windows: [5, 10]
   include_velocity: true
   include_acceleration: true
+  wavelet: false
+  wavelet_scales: 10
+  wavelet_bands: 3
 
 model:
   kind: logreg
@@ -36,6 +39,7 @@ model:
 evaluation:
   metric: macro_f1
   n_bootstrap: 1000
+  cnn_seeds: 3
 
 output:
   dir: results/tennis_paper

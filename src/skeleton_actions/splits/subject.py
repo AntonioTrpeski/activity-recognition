@@ -7,10 +7,6 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from ..logging_utils import get_logger
-
-logger = get_logger(__name__)
-
 
 @dataclass(frozen=True)
 class SplitIndices:
@@ -43,6 +39,9 @@ def subject_split(
     """Split by subject, never by sample.
 
     The test subjects are disjoint from the training and validation subjects.
+    Every split is required to contain both classes; a single-class split
+    would make a binary evaluation meaningless, so it is an error rather than
+    a silent warning.
     """
     subjects = sorted(manifest["subject"].astype(str).unique().tolist())
     if len(subjects) < 2:
@@ -69,11 +68,16 @@ def subject_split(
 
     for name, idx in (("train", train), ("val", val), ("test", test)):
         if idx.size == 0:
-            logger.warning("Split %s is empty", name)
-            continue
+            raise ValueError(
+                f"Split {name} is empty; reduce the test/val fractions"
+            )
         labels = manifest.iloc[idx]["label"].unique()
         if len(labels) < 2:
-            logger.warning("Split %s has only one class: %s", name, labels)
+            raise ValueError(
+                f"Split {name} contains only one class: {labels}. "
+                "A subject-wise binary evaluation needs both classes in every "
+                "split; this subject-to-class mapping does not allow it."
+            )
 
     return SplitIndices(
         train=train,

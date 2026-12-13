@@ -21,7 +21,6 @@ from .data.manifest import build_manifest, load_manifest, save_manifest
 from .data.sequences import load_sequences
 from .evaluation.cross_validate import (
     _metrics_dict,
-    cross_validate_classical,
     evaluate_raw_cnn,
 )
 from .features.baseline_features import extract_baseline_features
@@ -196,10 +195,11 @@ def cmd_compare(args: argparse.Namespace) -> int:
     )
     graph, baseline = _load_or_build_features(config, manifest, sequences)
 
-    # Feature computation time on the test subjects (the on-chip cost).
+    # Feature computation time on the test subjects (the on-chip cost). The
+    # arrays are discarded; only the wall-clock time is reported.
     adjacency = bone_adjacency()
     t0 = time.perf_counter()
-    test_graph = np.stack(
+    _test_graph = np.stack(
         [
             extract_graph_features(s, adjacency, config.features)
             for s in sequences[split.test]
@@ -207,7 +207,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
     )
     graph_feature_time = time.perf_counter() - t0
     t0 = time.perf_counter()
-    test_baseline = np.stack(
+    _test_baseline = np.stack(
         [extract_baseline_features(s, config.features) for s in sequences[split.test]]
     )
     baseline_feature_time = time.perf_counter() - t0
@@ -221,7 +221,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
             model = build_classifier(kind, config.split.seed)
             model.fit(features[split.train], labels[split.train])
             t0 = time.perf_counter()
-            y_pred = model.predict(features[split.test])
+            y_pred = np.asarray(model.predict(features[split.test]))
             inference_time = time.perf_counter() - t0
             result = _metrics_dict(
                 labels[split.test],
@@ -244,47 +244,60 @@ def cmd_compare(args: argparse.Namespace) -> int:
                 }
             )
 
-    t0 = time.perf_counter()
-    model = train_raw_cnn(
-        sequences[split.train],
-        labels[split.train],
-        sequences[split.val],
-        labels[split.val],
-        config,
-        seed=config.split.seed,
-    )
-    cnn_train_time = time.perf_counter() - t0
-    t0 = time.perf_counter()
-    scores = predict_raw_cnn(model, sequences[split.test])
-    cnn_inference_time = time.perf_counter() - t0
-    y_pred = (scores >= 0.5).astype(int)
-    result = _metrics_dict(
-        labels[split.test],
-        y_pred,
-        manifest,
-        split,
-        config.evaluation.n_bootstrap,
-        config.split.seed,
-    )
+    # The CNN is stochastic; report the mean over several seeds and the
+    # subject-bootstrap CI of the median-seed run.
+    cnn_f1s: list[float] = []
+    cnn_accs: list[float] = []
+    cnn_cis: list[list[float]] = []
+    cnn_train_times: list[float] = []
+    cnn_infer_times: list[float] = []
+    for seed in range(config.evaluation.cnn_seeds):
+        t0 = time.perf_counter()
+        model = train_raw_cnn(
+            sequences[split.train],
+            labels[split.train],
+            sequences[split.val],
+            labels[split.val],
+            config,
+            seed=config.split.seed + seed,
+        )
+        cnn_train_times.append(time.perf_counter() - t0)
+        t0 = time.perf_counter()
+        scores = predict_raw_cnn(model, sequences[split.test])
+        cnn_infer_times.append(time.perf_counter() - t0)
+        y_pred = (scores >= 0.5).astype(int)
+        result = _metrics_dict(
+            labels[split.test],
+            y_pred,
+            manifest,
+            split,
+            config.evaluation.n_bootstrap,
+            config.split.seed + seed,
+        )
+        cnn_f1s.append(result["macro_f1"])
+        cnn_accs.append(result["accuracy"])
+        cnn_cis.append(result["macro_f1_ci"])
+    median_idx = int(np.argsort(cnn_f1s)[len(cnn_f1s) // 2])
     rows.append(
         {
             "method": "raw_cnn",
-            "macro_f1": result["macro_f1"],
-            "ci_low": result["macro_f1_ci"][0],
-            "ci_high": result["macro_f1_ci"][1],
-            "accuracy": result["accuracy"],
+            "macro_f1": float(np.mean(cnn_f1s)),
+            "macro_f1_std": float(np.std(cnn_f1s)),
+            "ci_low": cnn_cis[median_idx][0],
+            "ci_high": cnn_cis[median_idx][1],
+            "accuracy": float(np.mean(cnn_accs)),
             "feature_time_s": float("nan"),
-            "train_time_s": cnn_train_time,
-            "inference_time_s": cnn_inference_time,
+            "train_time_s": float(np.mean(cnn_train_times)),
+            "inference_time_s": float(np.mean(cnn_infer_times)),
         }
     )
 
     results = pd.DataFrame(rows)
     out = Path(config.output.dir)
     results.to_csv(out / "comparison.csv", index=False)
-    (out / "comparison.json").write_text(
-        results.to_json(orient="records", indent=2), encoding="utf-8"
-    )
+    json_out = results.to_json(orient="records", indent=2)
+    assert json_out is not None
+    (out / "comparison.json").write_text(json_out, encoding="utf-8")
     print(results.to_string(index=False))
     return 0
 

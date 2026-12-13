@@ -95,12 +95,14 @@ is the subject. The subject ID is used for the cross-subject split.
 
 ## Status
 
-The pipeline is implemented and runs end-to-end. The first results are in
-[`docs/RESULTS.md`](docs/RESULTS.md). On Tennis vs Paper, the graph features are
-competitive with the raw-coordinate CNN (macro-F1 0.914 vs 0.887) and require
-no training, while the CNN needs ~25 s of training. The graph aggregation
-itself does not improve accuracy over the non-graph features; the value is the
-training-free, on-chip representation, not a graph-specific accuracy gain.
+The pipeline is implemented and runs end-to-end. Results for four binary
+problems are in [`docs/RESULTS.md`](docs/RESULTS.md). On every problem the
+hand-crafted features with a cheap linear classifier match or beat the trained
+raw-coordinate CNN (e.g. Arm vs Leg: graph 0.939 vs CNN 0.886) while requiring
+no training, and the CNN needs 14–100 s of training per problem. The graph
+aggregation itself does not improve accuracy over the non-graph features; the
+value is the training-free, on-chip representation, not a graph-specific
+accuracy gain.
 
 ## Citation
 

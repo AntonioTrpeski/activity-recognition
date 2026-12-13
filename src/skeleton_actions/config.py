@@ -71,6 +71,7 @@ class EvalConfig:
 
     metric: str = "macro_f1"
     n_bootstrap: int = 1000
+    cnn_seeds: int = 3
 
 
 @dataclass

@@ -10,7 +10,8 @@ data:
   root: ..
   sequence_length: 70
   min_frames: 10
-  max_samples_per_class: null
+  # Daily_Actions has 40k files; cap it so the run is tractable on a laptop.
+  max_samples_per_class: 3000
 
 split:
   strategy: subject
@@ -23,6 +24,9 @@ features:
   temporal_windows: [5, 10]
   include_velocity: true
   include_acceleration: true
+  wavelet: false
+  wavelet_scales: 10
+  wavelet_bands: 3
 
 model:
   kind: logreg
@@ -36,6 +40,7 @@ model:
 evaluation:
   metric: macro_f1
   n_bootstrap: 1000
+  cnn_seeds: 3
 
 output:
   dir: results/daily_medical

@@ -25,6 +25,10 @@ problems are:
 File names follow the NTU pattern `SxxxCxxxPxxxRxxxAxxx.skeleton`, where `Sxxx`
 is the subject id used for the cross-subject split.
 
+When `max_samples_per_class` is set (Daily vs Medical), the cap samples across
+subjects proportionally instead of taking the first files alphabetically, so a
+capped class still spans all subjects.
+
 ## Preprocessing
 
 - Parse each `.skeleton` file and select the body with the most joints in each
@@ -71,9 +75,13 @@ them, and they can be implemented in hardware.
 
 - Primary metric: **macro-F1**.
 - Secondary: accuracy, per-class recall.
-- 95% confidence intervals by bootstrapping over held-out subjects.
+- 95% confidence intervals by bootstrapping over held-out subjects, stratified
+  by class so the CI is defined even when one class has few test subjects.
 - No test-as-validation: early stopping uses a separate validation split.
-- Multiple seeds for the CNN; the feature classifiers are deterministic.
+- The CNN is trained over `evaluation.cnn_seeds` seeds and reported as the mean
+  with the seed spread; the feature classifiers are deterministic.
+- The split fails loudly if any split ends up with a single class, because a
+  single-class test set would make a binary evaluation meaningless.
 
 ## Efficiency
 

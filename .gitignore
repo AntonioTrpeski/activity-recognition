@@ -12,7 +12,7 @@ venv/
 htmlcov/
 
 # Data and experiment outputs
-data/
+/data/
 results/
 *.skeleton
 *.npy

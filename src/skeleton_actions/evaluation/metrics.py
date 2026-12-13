@@ -42,23 +42,27 @@ def subject_bootstrap_ci(
     n_boot: int = 1000,
     seed: int = 0,
 ) -> list[float]:
-    """Percentile bootstrap CI over held-out subjects.
+    """Percentile bootstrap CI over held-out subjects, stratified by class.
 
-    Each iteration resamples the test subjects with replacement and computes the
-    metric on their samples. This is the correct CI for a cross-subject claim.
+    Each iteration resamples the test subjects of each class with replacement
+    and computes the metric on the combined resample. Stratifying by class
+    guarantees every resample contains both classes, so the CI is defined even
+    when one class has few test subjects (a plain subject resample would skip
+    single-class draws and can return NaN).
     """
     subjects = manifest.iloc[split.test]["subject"].astype(str).to_numpy()
     y_true = np.asarray(y_true)
     y_pred = np.asarray(y_pred)
-    unique = np.unique(subjects)
     rng = np.random.default_rng(seed)
     stats = []
     for _ in range(n_boot):
-        chosen = rng.choice(unique, len(unique), replace=True)
-        mask = np.isin(subjects, chosen)
-        if len(np.unique(y_true[mask])) < 2:
-            continue
+        mask = np.zeros(len(subjects), dtype=bool)
+        for label in np.unique(y_true):
+            class_idx = np.flatnonzero(y_true == label)
+            class_subjects = np.unique(subjects[class_idx])
+            chosen = rng.choice(
+                class_subjects, len(class_subjects), replace=True
+            )
+            mask |= np.isin(subjects, chosen)
         stats.append(metric_fn(y_true[mask], y_pred[mask]))
-    if not stats:
-        return [float("nan"), float("nan")]
     return [float(np.percentile(stats, 2.5)), float(np.percentile(stats, 97.5))]
