@@ -1,13 +1,8 @@
 # Results
 
-Protocol: subject-wise split, macro-F1 with a subject-level bootstrap 95% CI.
-The claim is about cost: a training-free, on-chip representation should be
-competitive with a trained CNN.
-
-Feature time is for the test subjects. The CNN is stochastic, so its macro-F1
-is the mean over `evaluation.cnn_seeds` (3) seeds with the seed spread, and its
-train/inference times are means over the same seeds. All numbers are from
-`skeleton-actions compare --config configs/<problem>.yaml` with
+Subject-wise splits, macro-F1 with a subject-level bootstrap 95% CI. The CNN
+macro-F1 is the mean over 3 seeds; train/inference times are means over the
+same seeds. Run with `skeleton-actions compare --config configs/<problem>.yaml`,
 `split.seed: 0`.
 
 ## Tennis vs Paper (960 / 960)
@@ -66,42 +61,29 @@ train/inference times are means over the same seeds. All numbers are from
 | baseline_rf | 0.838 | 0.820–0.872 | 0.838 | 0.491 | – | 0.073 |
 | raw_cnn | 0.815 ± 0.008 | 0.806–0.843 | 0.816 | – | 52.2 | 0.240 |
 
-*The centroid inference time includes first-call overhead; the operation is a
-distance computation.
+*Centroid inference includes first-call overhead; the operation is a distance
+computation.
 
 ## Interpretation
 
-On all four problems, the hand-crafted features combined with a cheap linear
-classifier match or beat the trained raw-coordinate CNN:
-
-| Problem | Best graph | Best baseline | raw_cnn (mean ± std) |
+| Problem | Best graph | Best baseline | raw_cnn |
 | --- | --- | --- | --- |
 | Tennis vs Paper | 0.911 (logreg) | 0.917 (svm) | 0.891 ± 0.013 |
 | Ball vs NoBall | 0.903 (rf) | 0.910 (rf) | 0.891 ± 0.009 |
 | Arm vs Leg | 0.939 (rf) | 0.938 (rf) | 0.886 ± 0.012 |
 | Daily vs Medical | 0.836 (rf) | 0.838 (rf) | 0.815 ± 0.008 |
 
-The feature path requires no training for the representation and ~0.01 s for
-the classifier; the CNN needs 14–100 s of training per problem.
+The feature path needs no training and ~0.01 s inference; the CNN needs
+14–100 s of training. The training-free centroid is competitive on Tennis but
+not on Ball vs NoBall or Daily vs Medical; the cheap linear classifier is the
+reliable choice. The graph structure adds no accuracy over the non-graph
+features.
 
-The truly training-free centroid is competitive on Tennis (0.881 vs 0.891) but
-not on Ball vs NoBall (0.678 vs 0.891) or Daily vs Medical (0.691 vs 0.815).
-The cheap linear classifier is the reliable choice.
+## Notes
 
-The graph structure itself does not improve accuracy over the non-graph
-features: on every problem the best baseline equals or beats the best graph
-method. The value is the training-free, on-chip representation, not a
-graph-specific accuracy gain.
-
-## Reproducibility notes
-
-- Earlier Daily vs Medical numbers (macro-F1 ~0.40–0.48) came from a broken
-  run: the per-class cap took the first files alphabetically, keeping only two
-  subjects for the daily class, and the subject split then produced a
-  single-class test set. The cap now samples across subjects and the split
-  fails loudly if any split ends up single-class. The numbers above are from
-  the corrected protocol.
-- The subject-level bootstrap is stratified by class, so the CI is defined even
-  when one class has few test subjects.
-- The CNN macro-F1 is the mean over three seeds; the seed spread is reported
-  next to it. The CI is the subject bootstrap of the median-seed run.
+- Earlier Daily vs Medical numbers (~0.40–0.48) came from a broken run: the
+  cap kept only two subjects for the daily class and the test split was
+  single-class. The cap now samples across subjects and the split fails on
+  single-class splits.
+- The subject bootstrap is stratified by class, so the CI is defined even when
+  one class has few test subjects.

@@ -1,4 +1,4 @@
-"""Metrics, cross-validation, and plots."""
+"""Metrics and cross-validation."""
 
 from .metrics import accuracy, bootstrap_ci, macro_f1
 
